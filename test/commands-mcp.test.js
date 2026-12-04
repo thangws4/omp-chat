@@ -89,5 +89,18 @@ provider.ask = async () => answer;
   await provider.applyMcp();
   assert.strictEqual(restarted, 1);
   assert(!provider.mcpChanged);
+
+  // omp's terminal-only commands: run by the panel, or a notice; none reaches omp as a prompt
+  provider.tab = true;
+  provider.modeOverride = 'write';
+  const before = prompts.length;
+  await provider.send('/plan');
+  assert.strictEqual(provider.effectiveMode(), 'plan');
+  await provider.send('/plan');
+  assert.strictEqual(provider.effectiveMode(), 'write', 'plan off restores the earlier mode');
+  await provider.send('/goal ship it');
+  assert.match(last('notice').text, /^\/goal only works in omp's terminal UI/);
+  assert.strictEqual(prompts.length, before);
+  assert(provider.allCommands().some((c) => c.name === 'resume' && !c.run));
 })().catch((e) => { console.error(e); process.exitCode = 1; })
   .finally(() => fs.rmSync(dir, { recursive: true, force: true }));

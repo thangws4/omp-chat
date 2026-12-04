@@ -114,7 +114,12 @@ Check it with `omp --version`.
 
 The first time you open the panel, a **Connect a model provider** form appears at the top of the chat. Pick a provider, paste a key, and optionally give the key a name (for example `work`). Press **Skip** if omp already has a login of its own; you can add keys later from **…** → **Set API Key…**.
 
-Have a ChatGPT, Claude or Copilot plan instead of a key? **…** → **Sign in with a subscription…** runs `omp login` in a terminal: pick the provider, finish signing in in the browser, and the chat restarts with that plan's models.
+Have a ChatGPT, Claude or Copilot plan instead of a key? **…** → **Sign in with a subscription…** (or `/login`) asks in the panel how to sign in, then opens a terminal:
+
+- **omp** runs `omp login`: pick the provider, finish signing in in the browser.
+- **Claude Code CLI** runs `claude auth login`, **Codex CLI** runs `codex login` (`/login claude`, `/login codex` skip the question). The CLI signs in inside a throwaway folder and its login is copied into omp, so your everyday `claude` / `codex` login is untouched: both rotate refresh tokens, and sharing one would sign one of them out.
+
+Either way the chat restarts with that plan's models.
 
 | Provider | What you get | Get a key |
 |---|---|---|
@@ -165,7 +170,7 @@ What goes with your message sits in a row at the top of the box: **Add context**
 | `@src/` | A folder: omp sends the list of its files. Folders are in the `@` list too |
 | `@https://…` | Fetches the page and sends it as text (up to 3 links per message, 20,000 characters each) |
 | Images and files | Use the **+** button, paste with **Ctrl+V**, or drag them anywhere onto the panel (from your file manager, or from VS Code's Explorer and tabs; hold **Shift** while dropping if VS Code opens the file instead). Images (up to 5, large ones scaled down) go to the model directly, so it must support images. Other files (up to 10, 20 MB each) show as chips and the agent reads them: PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), EPUB, text and code. Old .doc / .xls / .ppt files cannot be read; save them in the newer format first |
-| `/` | Lists omp's slash commands, for example `/session`, `/compact`, `/retry`, `/mcp` |
+| `/` | Lists omp's slash commands, for example `/session`, `/compact`, `/retry`, `/mcp`. omp's terminal-only commands that the panel has a screen for run here too: `/new`, `/resume`, `/delete`, `/plan`, `/settings`, `/login`, `/setup`, `/agents`, `/hub`, `/skills`, `/extensions`, `/git`, `/restart`. Other terminal-only ones (`/goal`, `/tree`, `/btw`…) answer with a notice instead of going to the model |
 | `!` | Runs the rest as a shell command in the workspace (the box switches to shell mode). See [Terminal](#terminal) |
 | `#` | Saves the rest of the line to the project's memory (`AGENTS.md`) instead of sending it. See [Memory](#memory) |
 | ↑ / ↓ in an empty box | Brings back the messages you sent before, like a shell. What you are typing is kept if the window reloads |
