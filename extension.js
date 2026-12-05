@@ -119,10 +119,61 @@ const USAGE_DAY = 'ompChat.usageDay';       // globalState: model requests sent 
 const USAGE_URL_HINT = "Gateway's usage endpoint, {key} = the key; e.g. https://zyloris.com/api/gateway/subscription/check?apiKey={key}";
 const utcDay = () => new Date().toISOString().slice(0, 10); // OpenRouter's free-model quota resets at 00:00 UTC
 
+// Slash commands the panel runs itself. Besides its own (/learn, /memorize), omp's terminal-only commands that the
+// panel has a screen for: omp's RPC mode does not advertise those and would send them to the model as plain text.
+// `hint` = takes arguments; without one only the bare command is caught.
 const BUILTIN_COMMANDS = [
-  { name: 'learn', hint: '[topic]', description: 'Distill a reusable skill (SKILL.md) from this conversation' },
-  { name: 'memorize', hint: '', description: 'Extract durable project & user memory notes from this conversation' },
+  { name: 'learn', hint: '[topic]', description: 'Distill a reusable skill (SKILL.md) from this conversation', run: (p, args) => p.learnSkillFromChat(args) },
+  { name: 'memorize', hint: '', description: 'Extract durable project & user memory notes from this conversation', run: (p) => p.extractMemoryFromChat() },
+  { name: 'new', hint: '', description: 'Start a new conversation', run: (p) => p.newSession() },
+  { name: 'resume', hint: '', description: 'Open an earlier conversation of this folder', run: (p) => p.pickSession() },
+  { name: 'delete', hint: '', description: 'Delete this conversation (to the trash) and start a new one', run: (p) => p.sessionFile && p.deleteSession(p.sessionFile) },
+  { name: 'plan', hint: '', description: 'Toggle plan mode: the agent only reads and plans before editing', run: (p) => {
+    if (p.planMode()) return p.switchMode(p.prePlanMode || 'always-ask');
+    p.prePlanMode = p.effectiveMode();
+    return p.switchMode('plan');
+  } },
+  { name: 'settings', hint: '', description: 'Open OMP Chat settings', run: () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:dtcode-dev.omp-chat') },
+  { name: 'login', hint: '[claude|codex]', description: 'Sign in with a subscription (ChatGPT, Claude, Copilot…)', run: (p, args) => p.login(args.trim().toLowerCase()) },
+  { name: 'setup', hint: '', description: 'Manage provider API keys', run: (p) => p.manageKeys() },
+  { name: 'agents', hint: '', description: 'Your custom subagents', run: (p) => p.showAgents() },
+  { name: 'hub', hint: '', description: 'Open the Subagents tab', run: (p) => p.openMap() },
+  { name: 'skills', hint: '', description: 'Skills and plugins', run: (p) => p.showPlugins() },
+  { name: 'extensions', hint: '', description: 'Skills and plugins', run: (p) => p.showPlugins() },
+  { name: 'git', hint: '', description: 'Open Source Control', run: () => vscode.commands.executeCommand('workbench.view.scm') },
+  { name: 'restart', hint: '', description: 'Restart omp and reopen this conversation', run: (p) => p.restart() },
 ];
+// omp's other terminal-only commands: answered with a notice instead of costing a model turn.
+const TERMINAL_ONLY_COMMANDS = new Set(['plan-review', 'vibe', 'goal', 'guided-goal', 'loop', 'queue', 'collab', 'join', 'leave', 'copy', 'open',
+  'hotkeys', 'local', 'branch', 'rewind', 'fork', 'tree', 'logout', 'clear', 'seance', 'btw', 'tan', 'omfg', 'cleanse', 'debug',
+  'exit', 'quit', 'q', 'live', 'record', 'pause', 'providers', 'subagents']);
+
+// Sign-in through another CLI (see cliLogin): `env` points the CLI at a throwaway config folder.
+const CLI_LOGINS = {
+  claude: { kind: 'claude', label: 'Claude Code', command: 'claude', args: ['auth', 'login'], env: 'CLAUDE_CONFIG_DIR', install: 'npm i -g @anthropic-ai/claude-code' },
+  codex: { kind: 'codex', label: 'Codex', command: 'codex', args: ['login'], env: 'CODEX_HOME', install: 'npm i -g @openai/codex' },
+};
+const jwtClaims = (token) => { try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString()); } catch { return {}; } };
+
+// The login a CLI left in its config folder `dir`, as an `omp auth import` entry; null when there is none.
+// shortcut: reads the CLIs' files only; Claude Code on macOS keeps its login in the Keychain, so that needs a Keychain read.
+function cliCredential(kind, dir) {
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return null; } };
+  if (kind === 'claude') {
+    const o = read('.credentials.json')?.claudeAiOauth, acct = read('.claude.json')?.oauthAccount || {};
+    if (!o?.accessToken || !o.refreshToken || typeof o.expiresAt !== 'number') return null;
+    return { provider: 'anthropic', credential: { type: 'oauth', access: o.accessToken, refresh: o.refreshToken, expires: o.expiresAt,
+      accountId: o.accountUuid || acct.accountUuid, email: acct.emailAddress?.toLowerCase(),
+      orgId: o.organizationUuid || acct.organizationUuid, orgName: acct.organizationName } };
+  }
+  const t = read('auth.json')?.tokens;
+  if (!t?.access_token || !t.refresh_token) return null;
+  const a = jwtClaims(t.access_token), id = t.id_token ? jwtClaims(t.id_token) : {};
+  const auth = a['https://api.openai.com/auth'] || id['https://api.openai.com/auth'] || {};
+  const accountId = t.account_id || auth.chatgpt_account_id;
+  return { provider: 'openai-codex', credential: { type: 'oauth', access: t.access_token, refresh: t.refresh_token, expires: (a.exp || 0) * 1000,
+    accountId, orgId: accountId, email: (a['https://api.openai.com/profile']?.email || id.email)?.toLowerCase(), orgName: auth.chatgpt_plan_type } };
+}
 
 // Undo what send() prepends ("[Note: …]" lines, selection / current-file context, mentions, attachments) for display.
 function splitUserText(text) {
@@ -1150,9 +1201,25 @@ class ChatProvider {
     this.post({ type: 'notice', text: 'Installing omp in the terminal below. Click Retry when it has finished.', actions: [{ label: 'Retry', cmd: 'retry' }] });
   }
 
-  // Subscription sign-in (ChatGPT, Claude, Copilot…): omp's own OAuth opens the browser and waits for the callback.
-  // The terminal is the omp process itself, so it closes when login ends; a success restarts omp to list the new models.
-  login() {
+  // Subscription sign-in in a terminal, picked in the panel: omp's own OAuth (ChatGPT, Claude, Copilot…), or the
+  // login of Claude Code's / Codex's CLI copied into omp. Either way a success restarts omp to list the new models.
+  async login(via) {
+    if (via !== 'omp' && !CLI_LOGINS[via]) {
+      await this.reveal();
+      const v = await this.ask({
+        title: 'Sign in with a subscription',
+        fields: [{ name: 'via', label: 'Sign in with', type: 'select', value: 'omp', options: [
+          { value: 'omp', label: 'omp (ChatGPT, Claude, Copilot, Gemini…)' },
+          { value: 'claude', label: 'Claude Code CLI (Claude Pro / Max)' },
+          { value: 'codex', label: 'Codex CLI (ChatGPT Plus / Pro)' },
+        ] }],
+        submit: 'Open terminal', cancel: 'Cancel',
+      });
+      if (!v) return;
+      via = v.via;
+    }
+    if (CLI_LOGINS[via]) return this.cliLogin(CLI_LOGINS[via]);
+    // omp's terminal is the omp process itself, so it closes when login ends.
     const ompPath = vscode.workspace.getConfiguration('ompChat').get('ompPath') || 'omp';
     const t = vscode.window.createTerminal({ name: 'omp login', shellPath: (ompPath === 'omp' && this.ompFallback?.omp) || ompPath, shellArgs: ['login'] });
     t.show();
@@ -1162,6 +1229,41 @@ class ChatProvider {
       if (closed.exitStatus?.code === 0) this.restart();
     });
     this.post({ type: 'notice', text: 'Pick a provider in the terminal below and finish signing in in your browser. The chat restarts with the new models when it is done.' });
+  }
+
+  // The CLI logs in inside a throwaway config folder, so the login belongs to omp alone: both CLIs rotate refresh
+  // tokens, and one token shared with your everyday CLI would log one of the two out at the next refresh.
+  cliLogin(cli) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omp-login-'));
+    const t = vscode.window.createTerminal({ name: `${cli.label} login`, shellPath: cli.command, shellArgs: cli.args, env: { [cli.env]: dir } });
+    t.show();
+    const sub = vscode.window.onDidCloseTerminal(async (closed) => {
+      if (closed !== t) return;
+      sub.dispose();
+      try {
+        const entry = cliCredential(cli.kind, dir); // not the exit code: closing the terminal after signing in counts too
+        if (!entry) return this.post({ type: 'error', text: `${cli.label} sign-in did not finish, so nothing was saved. Is the ${cli.command} CLI installed? (${cli.install})` });
+        await this.importAuth(entry);
+        await this.restart();
+        this.post({ type: 'notice', text: `Signed in with ${cli.label}. The chat restarted with the new models.` });
+      } catch (e) {
+        this.post({ type: 'error', text: `Could not save the ${cli.label} login in omp: ${e.message}` });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true }); // the tokens now live in omp's store only
+      }
+    });
+    this.post({ type: 'notice', text: `Finish signing in to ${cli.label} in the terminal below and in your browser, then close the terminal if it stays open. The chat restarts with the new models when it is done.` });
+  }
+
+  // Adds one login to omp's credential store (`omp auth import`, read from stdin: the tokens never touch a file).
+  importAuth(entry) {
+    const ompPath = vscode.workspace.getConfiguration('ompChat').get('ompPath') || 'omp';
+    const command = (ompPath === 'omp' && this.ompFallback?.omp) || ompPath;
+    return new Promise((resolve, reject) => {
+      const child = require('child_process').execFile(command, ['auth', 'import', '-'], { timeout: 30000 },
+        (err, out, stderr) => (err ? reject(new Error(String(stderr || err.message).trim())) : resolve()));
+      child.stdin.end(JSON.stringify({ version: 1, credentials: [entry] }));
+    });
   }
 
   retry() {
@@ -1775,7 +1877,7 @@ class ChatProvider {
 
   allCommands() {
     const names = new Set(BUILTIN_COMMANDS.map((c) => c.name));
-    return [...BUILTIN_COMMANDS, ...(this.commands || []).filter((c) => !names.has(c.name))];
+    return [...BUILTIN_COMMANDS.map(({ run, ...c }) => c), ...(this.commands || []).filter((c) => !names.has(c.name))];
   }
 
   // omp keeps only one --append-system-prompt, so step announcements, global user memory and delegation guide share it.
@@ -3045,8 +3147,12 @@ class ChatProvider {
     if (/^!\s*\S/.test(text)) return this.runShell(text.replace(/^!\s*/, ''));
     if (/^#(?:user|global):\s*\S/i.test(text) && !text.includes('\n')) return this.remember(text.replace(/^#(?:user|global):\s*/i, ''), 'user');
     if (/^#(?!#)\s*\S/.test(text) && !text.includes('\n')) return this.remember(text.replace(/^#\s*/, ''), 'project'); // one line only
-    if (/^\/learn(?:\s+([\s\S]*))?$/i.test(text)) return this.learnSkillFromChat(text.replace(/^\/learn\s*/i, ''));
-    if (/^\/memorize(?:\s|$)/i.test(text)) return this.extractMemoryFromChat();
+    const slash = /^\/([\w:-]+)(?:\s+([\s\S]*))?$/.exec(text);
+    const own = slash && BUILTIN_COMMANDS.find((c) => c.name === slash[1].toLowerCase() && (c.hint || !slash[2]));
+    if (own) return own.run(this, slash[2] || '');
+    if (slash && TERMINAL_ONLY_COMMANDS.has(slash[1].toLowerCase())) {
+      return this.post({ type: 'notice', text: `/${slash[1]} only works in omp's terminal UI: run omp in a terminal for it.` });
+    }
     const isCommand = text.startsWith('/'); // slash commands must reach omp verbatim
     const ctx = withContext && !isCommand ? this.contextInfo() : null;
     const pinned = isCommand ? [] : this.pinned.filter((rel) => rel !== ctx?.rel);
@@ -3566,4 +3672,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate, _test: { chats, openTab, closeWorktree, newWorktreeChat, parseFileRef, titleHeader, toMarkdown, splitUserText, problemLines, listCommandFiles, commandFileText, listAgentFiles, agentFileText, parseMcpList, deniedPattern, walkWorktreeFiles } };
+module.exports = { activate, deactivate, _test: { chats, openTab, closeWorktree, newWorktreeChat, parseFileRef, titleHeader, toMarkdown, splitUserText, problemLines, listCommandFiles, commandFileText, listAgentFiles, agentFileText, parseMcpList, deniedPattern, walkWorktreeFiles, cliCredential } };
