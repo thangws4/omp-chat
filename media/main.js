@@ -21,7 +21,6 @@
   let turn = null;     // current assistant turn (everything until the next user message)
   let cur = null;      // assistant markdown being streamed
   let curThink = null; // thinking block being streamed
-  let progress = null; // "Working…" row
   let workAt = 0; // when the agent started on the current message, for "Working… 12s" and "Worked for 12s"
   let busy = false;
   const tools = new Map();
@@ -60,6 +59,8 @@
     else jump.hidden = false;
   }
   jump.onclick = () => { scroll(true); input.focus(); };
+  // A review or a new attachment can take space after the last tool update.
+  new ResizeObserver(() => { if (stick && welcome.hidden) scroll(); }).observe($('composer'));
 
   // ---- turns: your messages are right-aligned bubbles; OMP's replies sit on the left under its avatar ----
   function newTurn(kind) {
@@ -69,7 +70,8 @@
       const who = el('div', 'who');
       const av = el('span', 'avatar');
       av.appendChild(mascot());
-      who.append(av, el('span', 'name', 'OMP'));
+      t._state = el('span', 'progress');
+      who.append(av, el('span', 'name', 'OMP'), el('span', 'rule'), t._state);
       t.appendChild(who);
     }
     t._body = el('div', kind === 'bot' ? 'body' : 'bubble');
@@ -103,22 +105,44 @@
   }
 
   function body() {
-    if (!turn) turn = newTurn('bot');
+    if (!turn) {
+      turn = newTurn('bot');
+      updateStatus(turn);
+    }
     return turn._body;
   }
-  function clearProgress() { clearInterval(progress?._timer); progress?.remove(); progress = null; }
-  function showProgress() {
-    if (!busy || progress) return;
-    progress = el('div', 'progress');
-    const label = el('span'), tick = () => { const ms = Date.now() - workAt; label.textContent = ms < 1000 ? 'Working…' : `Working… ${secs(ms)}`; };
-    tick();
-    progress._timer = setInterval(tick, 1000);
-    progress.append(spark(), label);
-    body().appendChild(progress);
-    scroll();
+  // One status in the turn header, even when a tool or a long answer fills the panel.
+  function updateStatus(t, active = t === turn && busy) {
+    const state = t?._state;
+    if (!state) return;
+    clearInterval(state._timer);
+    state.textContent = '';
+    const question = t.querySelector('.confirm:not(.done, .planready)');
+    t.classList.toggle('active', active || !!question);
+    if (question) {
+      const prompt = el('button', 'prompt');
+      prompt.append(icon('debug-pause'), el('span', '', question.classList.contains('permission') ? 'Approval needed' : 'Reply needed'));
+      prompt.onclick = () => {
+        question.scrollIntoView({ block: 'center' });
+        question.querySelector('.cinput, button')?.focus();
+      };
+      state.appendChild(prompt);
+    } else if (active) {
+      const label = el('span');
+      const tick = () => {
+        const ms = Date.now() - workAt;
+        label.textContent = ms < 1000 ? 'Working…' : `Working… ${secs(ms)}`;
+      };
+      tick();
+      state._timer = setInterval(tick, 1000);
+      state.append(spark(), label);
+    } else if (t._failed) {
+      state.append(icon('error'), el('span', '', 'Failed'));
+    } else if (t.querySelector('.md:not(.cmdout), .tool')) {
+      state.append(icon('pass'), el('span', '', 'Done'));
+    }
   }
   function add(cls, text) {
-    clearProgress();
     const e = el('div', cls, text || '');
     body().appendChild(e);
     scroll();
@@ -158,6 +182,8 @@
         }
       }
       const bar = el('div', 'codeacts');
+      if (lang) bar.appendChild(el('span', 'lang', lang));
+      bar.appendChild(el('span', 'spacer'));
       const act = (name, title, fn) => {
         const b = el('button', 'icon');
         b.title = title;
@@ -176,7 +202,7 @@
         b.firstChild.className = 'codicon codicon-check';
         setTimeout(() => { b.firstChild.className = 'codicon codicon-copy'; }, 1200);
       });
-      wrap.appendChild(bar);
+      wrap.prepend(bar);
     }
     linkFiles(e);
   }
@@ -230,7 +256,6 @@
   // "Thinking… 4s" with the mark while it streams, then how long it took, as Claude Code shows it
   // (a replayed one just says "Thought").
   function startThink() {
-    clearProgress();
     curThink = el('details', 'thinking live');
     curThink._t0 = Date.now();
     const label = el('span', 'tlabel', 'Thinking…');
@@ -258,7 +283,12 @@
     log.setAttribute('aria-busy', String(b)); // screen readers read the reply once, when it is complete
     syncSendStop();
     sendBtn.title = b ? 'Queue message (Enter)' : 'Send (Enter)';
-    if (b) showProgress(); else clearProgress();
+    if (b) {
+      body();
+      turn._failed = false;
+      updateStatus(turn);
+      scroll();
+    }
   }
 
   function send(text) {
@@ -410,7 +440,6 @@
         while (after.nextElementSibling?.classList.contains('subagent') && after.nextElementSibling.dataset.parent === c.dataset.parent) after = after.nextElementSibling;
         after.after(c);
       } else {
-        clearProgress();
         body().appendChild(c);
       }
       subCards.set(m.key, c);
@@ -644,9 +673,11 @@
   const WORK = `${FOLD}, .tgroup, .changes, .confirm.done, .md:not(.cmdout)`;
   function foldWork(t) {
     if (!t || t.classList.contains('user')) return;
+    updateStatus(t, false);
     const answer = [...t._body.children].filter((e) => e.matches('.md:not(.cmdout)')).pop();
     if (!answer || answer._answer) return;
     answer._answer = true; // the agent can go on in the same turn (a background job ends): this answer stays in view
+    answer.classList.add('answer');
     const run = [];
     for (let e = answer.previousElementSibling; e && !e._answer; e = e.previousElementSibling) if (e.matches(WORK)) run.unshift(e);
     const w = el('details', 'work'), inside = el('div', 'wbody'), s = el('summary');
@@ -666,17 +697,21 @@
   }
 
   function showDialog(m) {
-    clearProgress();
     const [head, ...rest] = m.title.split('\n');
-    const card = add('confirm');
+    const permission = /^Allow tool:/.test(head);
+    const card = add(permission ? 'confirm permission' : 'confirm');
+    const details = rest.join('\n');
+    const command = head === 'Allow tool: bash' && details.startsWith('Command: ') ? details.slice('Command: '.length) : null;
     // Show the question above the tool row it is about: asked -> ran -> result.
-    const running = [...body().querySelectorAll('.tool.running')].pop();
+    const rows = [...body().querySelectorAll('.tool.running')];
+    const running = command ? rows.findLast((d) => d._tool.name === 'bash' && d._tool.args?.command === command) : rows.at(-1);
     if (running) running.before(card);
     const title = el('div', 'ctitle');
-    title.append(icon('shield'), el('span', '', head));
+    title.append(icon('shield'), el('span', '', command ? 'Run this command?' : head));
+    if (command) title.appendChild(el('code', '', 'bash'));
     card.appendChild(title);
-    if (rest.length) card.appendChild(el('pre', 'cbody', rest.join('\n')));
-    const preview = m.diff || (/^Allow tool:/.test(head) && running?._tool && previewDiff(running._tool.name, running._tool.args));
+    if (rest.length) card.appendChild(el('pre', 'cbody', command || details));
+    const preview = m.diff || (permission && running?._tool && previewDiff(running._tool.name, running._tool.args));
     if (preview) card.appendChild(diffView(preview));
     // Text questions from omp ("input" one line, "editor" multi-line) get a box in the card.
     let box = null;
@@ -690,8 +725,12 @@
       card.appendChild(box);
     }
     const btns = el('div', 'cbtns');
-    m.options.forEach((opt, i) => {
+    // Group the one-time choices together. The persistent permission is a separate action.
+    const options = permission && m.options.length === 3 && /^Always allow /.test(m.options[1]) && m.options[2] === 'Deny'
+      ? [m.options[0], m.options[2], m.options[1]] : m.options;
+    options.forEach((opt, i) => {
       const b = el('button', i === 0 ? 'primary' : 'secondary', opt);
+      if (permission && /^Always allow /.test(opt)) b.classList.add('always');
       b.onclick = () => {
         vscode.postMessage({ type: 'dialogAnswer', id: m.id, value: box ? { choice: opt, text: box.value } : opt });
         closeDialog(m.id, box && opt === m.options[0] && !m.input.secret ? `${opt}: ${box.value.slice(0, 60)}` : opt);
@@ -699,7 +738,13 @@
       btns.appendChild(b);
     });
     card.appendChild(btns);
-    dialogs.set(m.id, { card, head });
+    dialogs.set(m.id, { card, head, running });
+    if (running) {
+      running.querySelector('.ticon').className = 'codicon codicon-debug-pause ticon';
+      running.querySelector('.tverb').textContent = 'Waiting';
+    }
+    updateStatus(turn);
+    card.scrollIntoView({ block: 'nearest' });
     // Not while you are typing: the next space or Enter would approve something you have not read.
     const at = document.activeElement;
     if (!(at?.matches('input, textarea') && at.value)) (box || btns.firstChild)?.focus();
@@ -713,6 +758,7 @@
     const label = el('span', 'qlabel');
     label.append(icon('clock'), el('span', '', 'Queued'));
     const text = el('span', 'qtext', m.text + (m.images?.length ? `  🖼×${m.images.length}` : ''));
+    text.title = text.textContent;
     const now = el('button', 'icon');
     now.title = 'Send now (hand it to the running turn)';
     now.appendChild(icon('arrow-up'));
@@ -724,6 +770,7 @@
     row.append(label, text, now, rm);
     q.appendChild(row);
     q.hidden = false;
+    scroll();
   }
   function dropQueued(qid) {
     const q = $('queue');
@@ -1070,7 +1117,7 @@
     const fav = m.favorites.map((x) => x.id);
     const byId = new Map((m.all || []).map((x) => [x.id, x]));
     for (const f of m.favorites) if (!byId.has(f.id)) byId.set(f.id, { id: f.id, name: f.name });
-    s.appendChild(el('div', 'unote', 'Star (☆) the models you use: only those appear in the chat\'s model list and subagent pool. Switching models keeps the conversation.'));
+    s.appendChild(el('div', 'unote', 'Star models to use them in chat and with subagents. Switching keeps your conversation.'));
     const favBanner = el('div', 'sbanner');
     favBanner.hidden = !m.favChanged;
     const applyFav = el('button', 'primary', 'Restart agent');
@@ -1097,7 +1144,10 @@
       if (!inFav) r.appendChild(btn(starred ? 'star-full' : 'star-empty', starred ? 'Remove from your models' : 'Add to your models', () => toggle(x.id), false, 'mstar' + (starred ? ' on' : '')));
       else r.appendChild(icon(x.id === m.current ? 'check' : 'star-full'));
       const text = el('div', 'mtext');
-      text.append(el('div', 'mname', x.name || x.id.split('/').slice(1).join('/')), el('div', 'mid', [x.id, modelMeta(x)].filter(Boolean).join(' · ')));
+      const meta = modelMeta(x);
+      const detail = el('div', 'mid', inFav ? x.id : [x.id.split('/')[0], meta].filter(Boolean).join(' · '));
+      detail.title = [x.id, meta].filter(Boolean).join('\n');
+      text.append(el('div', 'mname', x.name || x.id.split('/').slice(1).join('/')), detail);
       r.appendChild(text);
       const badge = modelBadge(x);
       if (badge) r.appendChild(el('span', 'pbadge', badge));
@@ -1120,7 +1170,7 @@
     const favBox = s.appendChild(el('div', 'usec mfavbox'));
     const allBox = s.appendChild(el('div', 'usec'));
     const filter = el('input', 'finput pfilterbox');
-    filter.placeholder = 'Filter all models, e.g. "deepseek", "kimi"';
+    filter.placeholder = 'Filter by name or provider';
     filter.value = modelFilter;
     const fbox = el('div', 'pfilterwrap');
     fbox.append(icon('search'), filter);
@@ -1607,6 +1657,11 @@
     d.card.className = 'confirm done';
     d.card.textContent = '';
     d.card.append(icon(denied ? 'circle-slash' : 'check'), el('span', '', `${d.head} — ${answer || 'cancelled'}`));
+    if (d.running?.matches('.running') && ![...dialogs.values()].some((x) => x.running === d.running)) {
+      d.running.querySelector('.ticon').className = 'codicon codicon-loading codicon-modifier-spin ticon';
+      d.running.querySelector('.tverb').textContent = d.running._verbs[0];
+    }
+    updateStatus(d.card.closest('.turn'));
   }
 
   // ---- usage & limits ----
@@ -1697,7 +1752,7 @@
     if (extra) v.prepend(extra);
     t.append(v, el('div', 'utlabel', label));
     if (sub) t.appendChild(el('div', 'utsub', sub));
-    t.title = [value, label, sub].filter(Boolean).join('\n'); // the detail line can be cut short in a narrow tile
+    t.title = [value, label, sub].filter(Boolean).join('\n');
     grid.appendChild(t);
   }
   const gaugePct = (g) => Math.min(100, Math.round((g.used / g.limit) * 100));
@@ -2114,7 +2169,7 @@
   const modelMeta = (x) => [
     x.contextWindow ? `${tokens(x.contextWindow)} ctx` : '',
     x.vision ? 'images' : '',
-    x.cost ? `${price(x.cost.input)} / ${price(x.cost.output)}` : '',
+    x.cost ? `${price(x.cost.input)}/${price(x.cost.output)}` : '',
   ].filter(Boolean).join(' · ');
   // The chat's picker: only your models (plus the one in use), and a way to the full list.
   function showModels(m) {
@@ -2506,7 +2561,6 @@
     switch (m.type) {
       case 'user': {
         endAssistant();
-        clearProgress();
         const t = newTurn('user');
         if (m.turn) addRewind(t, m.turn);
         if (m.images?.length) {
@@ -2534,12 +2588,12 @@
         turn = null; // the reply starts a new OMP turn
         for (const [k, s] of subData) if (s.status !== 'running') barDismissed.add(k); // finished ones leave the bar
         renderAgentsBar();
-        showProgress();
+        if (busy) body();
         scroll(true); // you just sent it: follow the reply
         break;
       }
       case 'text':
-        if (!cur) { clearProgress(); endThink(); foldTools(body()); cur = add('md'); cur._raw = ''; }
+        if (!cur) { endThink(); foldTools(body()); cur = add('md'); cur._raw = ''; }
         cur._raw += m.delta;
         renderSoon(cur);
         break;
@@ -2547,10 +2601,9 @@
         if (!curThink) startThink();
         curThink._body.textContent += m.delta;
         break;
-      case 'assistant_done': endAssistant(); showProgress(); break;
+      case 'assistant_done': endAssistant(); scroll(); break;
       case 'tool_start': {
         endAssistant();
-        clearProgress();
         foldTools(body());
         const d = el('details', 'tool running');
         d._tool = { name: m.name, args: m.args }; // an approval card for it shows what it will change
@@ -2594,13 +2647,11 @@
         if (d._autoOpened) d.open = false;
         if (m.output) d.appendChild(el('pre', 'out', m.output));
         if (m.files?.length) d.after(changesBlock(m.files));
-        showProgress();
         scroll();
         break;
       }
       case 'shell_start': { // a "!command" you ran: shown on your side, with its output below
         endAssistant();
-        clearProgress();
         welcome.hidden = true;
         const b = el('div', 'shell running');
         const head = el('div', 'shead');
@@ -2663,7 +2714,10 @@
         break;
       }
       case 'busy': setBusy(true); break;
-      case 'idle': endAssistant(); setBusy(false); turnFooter(turn); foldWork(turn); break;
+      case 'idle':
+        // Remembered: a notice can still follow the error, and the status is worked out again later.
+        if (turn) turn._failed ||= !!m.failed || !!turn._body.lastElementChild?.matches('.errorline, .tool.err');
+        endAssistant(); setBusy(false); turnFooter(turn); foldWork(turn); break;
       case 'replayed': endAssistant(); foldWork(turn); break;
       case 'turnStats': showTurnStats(m); break;
       case 'focusInput': input.focus(); break;
@@ -2691,7 +2745,8 @@
         welcome.hidden = false;
         scroll(true);
         endThink(); // stops its timer
-        turn = null; cur = null; clearProgress();
+        clearInterval(turn?._state._timer);
+        turn = null; cur = null;
         tools.clear(); dialogs.clear(); toolRows.clear(); subCards.clear(); subData.clear(); barDismissed = new Set();
         renderAgentsBar();
         $('queue').textContent = ''; $('queue').hidden = true;

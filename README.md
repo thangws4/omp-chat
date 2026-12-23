@@ -152,7 +152,7 @@ A message sent while the agent is working is **queued**: it waits above the box,
 
 When the agent keeps a to-do list, it is pinned above the box (**Todos 2/5**): ✓ done, ⟳ in progress, ○ to do. Click the header to fold it.
 
-What goes with your message sits in a row at the top of the box: **Add context** (`@`), the open file and any pinned files. The bar under the text has the approval mode on the left; on the right the context ring (with a percentage once it is half full), the model with its effort (`deepseek-v4-flash · high`), `/` for commands, **+** to attach files or images, and send. In a narrow sidebar the labels fold into icons; their tooltips still say everything.
+What goes with your message sits in a row at the top of the box: **Add context** (`@`), the open file and any pinned files. The bar under the text has attach (**+**), commands (**/**) and the approval mode on the left, and send or stop on the right. The line below the box shows the model with its effort, and the context ring (with a percentage once it is half full); click either for the model list or **Usage & limits**. In a narrow sidebar some labels fold into icons; their tooltips still say everything.
 
 | In the message box | What it does |
 |---|---|
@@ -224,7 +224,7 @@ Each task runs on the model that suits it, picked from **your models** (★ in t
 
 Every tool the agent runs is a compact row (✓ done, ✕ failed); click it to see the output. Edited files are listed under **N files changed** with the number of added and removed lines. Approving an edit shows the lines it will change in the approval card.
 
-When the agent finishes, its steps fold into one row above the answer, for example **Worked for 2m 5s · 14 tools · 3 files +82 −17**; click it to see the tool rows, diffs and **Undo** buttons. Errors, open questions and subagent cards stay in view, and while the agent works the row counts the time (*Working… 1m 12s*).
+When the agent finishes, its steps fold into one row above the answer, for example **Worked for 2m 5s · 14 tools · 3 files +82 −17**; click it to see the tool rows, diffs and **Undo** buttons. Errors, open questions and subagent cards stay in view, and the header of each reply says how it stands: *Working… 1m 12s*, *Approval needed* (click it to go to the request), *Done* or *Failed*.
 
 - **A file's row**: opens or closes its diff in the chat (small changes start open).
 - **Review** (📄 button): opens the file for review in the editor, see below.
@@ -250,7 +250,7 @@ A file the agent edits stays under review until you settle every change in it:
 
 omp can hand parts of a job to **subagents** (its `task` tool): helpers with their own context, such as `scout` (fast read-only exploration), `reviewer`, `security-reviewer`, or agents you define in `.omp/agents/*.md` (project) or `~/.omp/agent/agents/*.md` (yours). They often run in the background while the main agent keeps going.
 
-- Each one gets a **card** under the *Delegated to* row: its type, name, the job, what it is doing right now, time and tool count. The left edge is yellow while it runs, green when done, red if it failed.
+- Each one gets a **card** under the *Delegated to* row: its type, name, the job, what it is doing right now, time and tool count. The left edge is violet while it runs, green when done, red if it failed.
 - The map button on a card opens it in the **subagent map** (below), with its conversation open.
 - 💬 **Steer** sends it an extra instruction; ■ **Stop** cancels just that subagent.
 - While any run, a **Subagents** bar sits above the input (click a row to jump to its card, **Open map** for the map) and the status bar reads *OMP: working · N subagents*.
@@ -271,7 +271,7 @@ The lead decides by itself when to split work into subagents, and which of **you
 
 ### Models
 
-Click the model name in the toolbar to open the model list. Each model shows its name, and under it the provider, context window, whether it reads images, and the price per million tokens in / out (for example `anthropic · 1M ctx · images · $2 / $10`). Type to filter by name or id (`free`, `deepseek`, `kimi`…). Badges say **free**, **Go plan** (needs the OpenCode Go subscription) or **used up** (free allowance spent, with the time until it resets). **Manage models…** stays at the bottom.
+Click the model name under the message box to open the model list. Each model shows its name, and under it the provider, context window, whether it reads images, and the price per million tokens in / out (for example `anthropic · 1M ctx · images · $2 / $10`). Type to filter by name or id (`free`, `deepseek`, `kimi`…). Badges say **free**, **Go plan** (needs the OpenCode Go subscription) or **used up** (free allowance spent, with the time until it resets). **Manage models…** stays at the bottom.
 
 The **Effort** row sets how much the model thinks before answering: `low`, `medium`, `high` (the default) or `max`, as in Claude Code. The choice shows after the model name and applies to the running conversation. Models without reasoning ignore it.
 
@@ -349,17 +349,17 @@ When a request fails because a limit or credit ran out (HTTP 429 / 402, "rate li
 
 ### Usage & limits
 
-Open it with the 📊 button in the title bar or the context ring in the toolbar (with the OpenCode Go plan it also shows `5h 37%`; hover for the numbers).
+Open it with the 📊 button in the title bar or the context ring under the message box (with the OpenCode Go plan it also shows `5h 37%`; hover for the numbers).
 
 | Section | Shows |
 |---|---|
-| This chat | Four tiles: cost, tokens (in / out / share served from cache), model and tool calls, and how full the context window is |
+| This chat | Cost, tokens (in / out / share served from cache), model and tool calls, and how full the context window is |
 | OpenCode Go plan | 5-hour, weekly and monthly usage, each with a bar that turns yellow from 75% and red from 90% or when the limit is reached, and the time until it resets |
 | Today (UTC) | OpenRouter free-model requests used out of your daily quota |
 | OpenRouter account | Credits used today / this month / in total, key limit |
 | DeepSeek account | Balance |
 | Signed-in plans | For every ChatGPT, Claude or other account you signed in to through omp: its 5-hour and weekly usage with the time until each resets, or its credit balance. Read with `omp usage`; the current model's provider comes first |
-| Gateway usage | For a key with a usage URL: plan and status, a token bar (from `…Used` / `…Limit` fields) with its reset, days until the plan expires, and why the key is blocked if it is; every other field under **Details**. The toolbar shows `quota 22%` |
+| Gateway usage | For a key with a usage URL: plan and status, a token bar (from `…Used` / `…Limit` fields) with its reset, days until the plan expires, and why the key is blocked if it is; every other field under **Details**. The ring's label shows `quota 22%` |
 | API keys | Every saved key of the current provider with its limits as badges (red when full); click a key to switch to it |
 
 Account figures need the key saved in OMP Chat (keys that only omp knows about cannot be read).
@@ -432,7 +432,7 @@ Type `/` to see everything available on your machine.
 | OMP Chat: Show Chats… | **🕘** in the title bar |
 | OMP Chat: Usage & Limits | **📊** in the title bar |
 | OMP Chat: Plugins & Skills | **🧩** in the title bar |
-| OMP Chat: Choose Model… | Model name in the toolbar, or **…** menu |
+| OMP Chat: Choose Model… | Model name under the message box, or **…** menu |
 | OMP Chat: Manage Models… | **…** menu, or "Manage models…" in the model list |
 | OMP Chat: Set API Key… | **…** menu |
 | OMP Chat: Export Chat as Markdown | **…** menu |

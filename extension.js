@@ -1080,8 +1080,8 @@ class ChatProvider {
       if (this.client !== client) return; // disposed on purpose; not a crash
       this.client = null;
       this.closeDialogs();
+      this.post({ type: 'idle', failed: this.busy }); // the reason follows as an error line
       this.busy = false;
-      this.post({ type: 'idle' });
       if (info.error?.code === 'ENOENT') {
         const found = ompPath === 'omp' && !this.ompFallback && findOmp();
         if (found) { this.ompFallback = found; this.ensureClient(); return; }
@@ -1608,7 +1608,7 @@ class ChatProvider {
           this.recordCost(this.turnUsage.cost || 0);
         }
         this.turnUsage = null;
-        this.post({ type: 'idle' });
+        this.post({ type: 'idle', failed: !!this.blocked });
         this.busy = false;
         if (this.blocked) { this.explainBlocked(this.blocked); this.blocked = null; }
         else if (this.quotaHit) { this.quotaHit = false; this.rotateKey(); }
@@ -3268,13 +3268,12 @@ class ChatProvider {
 <div id="lightbox" hidden><img id="lightboxImg" alt=""></div>
 <div id="log" role="log" aria-live="polite">
   <div id="welcome">
-    <div class="hero">${mascot}</div>
-    <h2>OMP Chat</h2>
-    <p class="lead">${t('Ask about your code, or let the agent change it.')}<br>${t('It asks before editing files or running commands.')}</p>
+    <div class="hero">${mascot}<h2>OMP Chat</h2></div>
+    <p class="lead">${t('Ask about your code, or let the agent change it.')} ${t('It asks before editing files or running commands.')}</p>
     <div id="suggest">
-      <button class="card" data-prompt="Explain what the current file does."><span class="codicon codicon-book"></span><span class="ctext"><b>Explain this file</b><small>What it does and how the parts fit</small></span></button>
-      <button class="card" data-prompt="Find bugs in the current file and fix them."><span class="codicon codicon-bug"></span><span class="ctext"><b>Find and fix bugs</b><small>Look for mistakes in the open file</small></span></button>
-      <button class="card" data-prompt="Write unit tests for the current file."><span class="codicon codicon-beaker"></span><span class="ctext"><b>Write tests</b><small>Cover the open file with unit tests</small></span></button>
+      <button class="card" data-prompt="Explain what the current file does."><span class="codicon codicon-book"></span><span class="ctext"><b>Explain this file</b><small>What it does and how the parts fit</small></span><span class="codicon codicon-chevron-right" aria-hidden="true"></span></button>
+      <button class="card" data-prompt="Find bugs in the current file and fix them."><span class="codicon codicon-bug"></span><span class="ctext"><b>Find and fix bugs</b><small>Look for mistakes in the open file</small></span><span class="codicon codicon-chevron-right" aria-hidden="true"></span></button>
+      <button class="card" data-prompt="Write unit tests for the current file."><span class="codicon codicon-beaker"></span><span class="ctext"><b>Write tests</b><small>Cover the open file with unit tests</small></span><span class="codicon codicon-chevron-right" aria-hidden="true"></span></button>
     </div>
     <div id="recent" hidden></div>
     <div class="keys">
@@ -3286,11 +3285,13 @@ class ChatProvider {
 </div>
 <div id="composer">
   <button id="jump" class="icon" hidden title="Jump to latest" aria-label="Jump to latest"><span class="codicon codicon-arrow-down"></span></button>
-  <div id="popup" hidden></div>
-  <div id="reviewBar" hidden></div>
-  <div id="agents" hidden></div>
-  <div id="todos" hidden></div>
-  <div id="queue" hidden></div>
+  <div id="activity">
+    <div id="reviewBar" hidden></div>
+    <div id="agents" hidden></div>
+    <div id="todos" hidden></div>
+    <div id="queue" hidden></div>
+  </div>
+  <div class="pickers"><div id="popup" hidden></div></div>
   <div id="box">
     <!-- What goes with the message, in one row: add more (@), the open file (eye: sent or not), pinned files. -->
     <div id="ctx">
@@ -3303,19 +3304,20 @@ class ChatProvider {
     <div id="thumbs" hidden></div>
     <div id="shellHint" hidden><span class="codicon codicon-terminal"></span>Shell command: runs in the workspace, and the output joins the conversation</div>
     <div id="memHint" hidden><span class="codicon codicon-bookmark"></span>Memory: saved to the project's AGENTS.md, so the agent remembers it in every chat</div>
-    <textarea id="input" rows="1" placeholder="Ask OMP… / for commands, @ for files"></textarea>
-    <!-- mode on the left; context, model · effort, commands, images and send on the right -->
+    <textarea id="input" rows="1" placeholder="Ask OMP… / commands, @ files"></textarea>
     <div id="tools">
-      <button id="mode" class="pill" title="When OMP must ask before running tools (Shift+Tab)" aria-haspopup="listbox"><span id="modeIcon" class="codicon codicon-shield"></span><span id="modeLabel" class="plabel"></span></button>
-      <span class="spacer"></span>
-      <button id="meter" class="pill" title="Usage &amp; limits" hidden><span id="ring" class="ring"></span><span id="meterText"></span></button>
-      <button id="model" class="pill" title="Model and effort" aria-haspopup="listbox"><span id="modelName"></span><span id="effort"></span></button>
-      <button id="slash" class="icon" title="Commands (/)"><span class="glyph">/</span></button>
       <button id="addImage" class="icon" title="Attach files or images (or paste / drop them)"><span class="codicon codicon-add"></span></button>
       <input id="imageFile" type="file" multiple hidden>
+      <button id="slash" class="icon" title="Commands (/)"><span class="glyph">/</span></button>
+      <button id="mode" class="pill" title="When OMP must ask before running tools (Shift+Tab)" aria-haspopup="listbox"><span id="modeIcon" class="codicon codicon-shield"></span><span id="modeLabel" class="plabel"></span></button>
+      <span class="spacer"></span>
       <button id="stop" class="icon send" hidden title="Stop (the agent keeps what it did so far)"><span class="codicon codicon-primitive-square"></span></button>
       <button id="send" class="icon send" title="Send (Enter)"><span class="codicon codicon-arrow-up"></span></button>
     </div>
+  </div>
+  <div id="settings">
+    <button id="model" class="pill" title="Model and effort" aria-haspopup="listbox"><span id="modelName"></span><span id="effort"></span><span class="codicon codicon-chevron-down"></span></button>
+    <button id="meter" class="pill" title="Usage &amp; limits" hidden><span id="ring" class="ring"></span><span id="meterText"></span></button>
   </div>
 </div>
 <script nonce="${nonce}" type="application/json" id="l10n">${JSON.stringify(this.dictionary).replace(/</g, '\\u003c')}</script>
