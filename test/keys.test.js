@@ -77,4 +77,25 @@ const ctx = { secrets: { get: async (k) => sec.get(k), store: async (k, v) => se
   global.fetch = async (url) => ({ ok: true, json: async () => (url.includes('whoami') ? { user: { id: 'u1' } } : { credits: { purchasedCredits: 2 } }) });
   const payg = await keys.fetchAccount('commandcode', 'user_k', 's');
   assert(!payg.windows, 'pay-as-you-go: no windows'); assert.strictEqual(payg.balance_infos[0].total_balance, 2);
+
+  // `omp usage --json`: one entry per signed-in account, its limits as plan windows
+  const day = 864e5, at = Date.parse('2027-01-15T08:00:00.000Z');
+  assert.deepStrictEqual(keys.planUsage({ reports: [
+    { provider: 'anthropic', metadata: { email: 'a@b.c', subscriptionPlan: 'Pro' }, limits: [
+      { label: 'Claude 5 Hour', scope: {}, window: { durationMs: day / 24 * 5, resetsAt: at }, amount: { usedFraction: 0.164 }, status: 'ok' },
+      { label: 'Claude 7 Day (Opus)', scope: { tier: 'opus' }, window: { durationMs: day * 7 }, amount: { used: 100, limit: 100 }, status: 'exhausted' }] },
+    { provider: 'commandcode', limits: [
+      { label: 'Weekly limit', window: { durationMs: day * 7 }, amount: { used: 7, limit: 35 } },
+      { label: 'Credit balance', amount: { remaining: 37.2968, unit: 'credits' } },
+      { label: 'Unknown', amount: { unit: 'requests' } }] },
+    { provider: 'empty', limits: [] }, { provider: 'none' },
+  ] }), [
+    { provider: 'anthropic', plan: 'Pro', account: 'a@b.c', limits: [
+      { label: '5 hours', status: 'ok', percent: 16, resetsAt: '2027-01-15T08:00:00.000Z' },
+      { label: 'Claude 7 Day (Opus)', status: 'rate-limited', percent: 100, resetsAt: undefined }] },
+    { provider: 'commandcode', plan: '', account: '', limits: [
+      { label: 'Week', status: 'ok', percent: 20, resetsAt: undefined },
+      { label: 'Credit balance', value: '37.3 credits' }] },
+  ]);
+  assert.deepStrictEqual(keys.planUsage({}), [], 'nobody signed in');
 })().catch((e) => { console.error(e); process.exit(1); });

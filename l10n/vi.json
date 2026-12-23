@@ -40,6 +40,9 @@
     "Remove: don't send this file": "Bỏ: không gửi file này",
     "Remove": "Bỏ",
     "Working…": "Đang làm…",
+    "Worked": "Đã làm xong",
+    "Signed-in plans": "Gói đã đăng nhập",
+    "Credit balance": "Số dư",
     "Starting…": "Đang khởi động…",
     "Thinking": "Suy nghĩ",
     "Thinking…": "Đang suy nghĩ…",
@@ -612,6 +615,11 @@
     ["^Saved skill \"(.+)\" \\((this project|all projects)\\)\\.$", "Đã lưu skill \"$1\" ($2)."],
     ["^Could not save skill: ([\\s\\S]*)$", "Không lưu được skill: $1"],
     ["^Extracted (\\d+) memory notes?: ([\\s\\S]*)$", "Đã trích xuất $1 ghi chú bộ nhớ: $2"],
-    ["^Saved (\\d+) memory notes?\\.$", "Đã lưu $1 ghi chú bộ nhớ."]
+    ["^Saved (\\d+) memory notes?\\.$", "Đã lưu $1 ghi chú bộ nhớ."],
+    ["^Working… (.+)$", "Đang làm… $1"],
+    ["^Worked for (.+)$", "Đã làm trong $1"],
+    ["^(\\d+) tools?$", "$1 công cụ"],
+    ["^(\\d+) files?$", "$1 file"],
+    ["^Could not read the plan limits from omp: ([\\s\\S]*)$", "Không đọc được hạn mức gói từ omp: $1"]
   ]
 }

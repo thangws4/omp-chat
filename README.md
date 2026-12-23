@@ -224,6 +224,8 @@ Each task runs on the model that suits it, picked from **your models** (★ in t
 
 Every tool the agent runs is a compact row (✓ done, ✕ failed); click it to see the output. Edited files are listed under **N files changed** with the number of added and removed lines. Approving an edit shows the lines it will change in the approval card.
 
+When the agent finishes, its steps fold into one row above the answer, for example **Worked for 2m 5s · 14 tools · 3 files +82 −17**; click it to see the tool rows, diffs and **Undo** buttons. Errors, open questions and subagent cards stay in view, and while the agent works the row counts the time (*Working… 1m 12s*).
+
 - **A file's row**: opens or closes its diff in the chat (small changes start open).
 - **Review** (📄 button): opens the file for review in the editor, see below.
 - **Diff** button: VS Code's side-by-side diff of that edit.
@@ -356,6 +358,7 @@ Open it with the 📊 button in the title bar or the context ring in the toolbar
 | Today (UTC) | OpenRouter free-model requests used out of your daily quota |
 | OpenRouter account | Credits used today / this month / in total, key limit |
 | DeepSeek account | Balance |
+| Signed-in plans | For every ChatGPT, Claude or other account you signed in to through omp: its 5-hour and weekly usage with the time until each resets, or its credit balance. Read with `omp usage`; the current model's provider comes first |
 | Gateway usage | For a key with a usage URL: plan and status, a token bar (from `…Used` / `…Limit` fields) with its reset, days until the plan expires, and why the key is blocked if it is; every other field under **Details**. The toolbar shows `quota 22%` |
 | API keys | Every saved key of the current provider with its limits as badges (red when full); click a key to switch to it |
 

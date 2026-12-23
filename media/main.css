@@ -296,17 +296,17 @@ kbd {
 }
 
 /* ---- progress, thinking, tool rows: compact refined lines ---- */
-.progress, .thinking > summary, .tool > summary, .tgroup > summary, .confirm.done {
+.progress, .thinking > summary, .tool > summary, .tgroup > summary, .work > summary, .confirm.done {
   display: flex; align-items: center; gap: 6px; color: var(--vscode-descriptionForeground); font-size: .91em; margin: 4px 0;
 }
 details > summary { cursor: pointer; list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
 
-.thinking > summary, .tool > summary, .tgroup > summary {
+.thinking > summary, .tool > summary, .tgroup > summary, .work > summary {
   padding: 3px 7px; margin: 2px -7px; border-radius: 6px;
   transition: background-color .12s ease, color .12s ease;
 }
-.thinking > summary:hover, .tool > summary:hover, .tgroup > summary:hover {
+.thinking > summary:hover, .tool > summary:hover, .tgroup > summary:hover, .work > summary:hover {
   background: var(--omp-surface-subtle); color: var(--vscode-foreground);
 }
 
@@ -351,7 +351,11 @@ details > summary::-webkit-details-marker { display: none; }
 }
 
 .tgroup > details { margin-left: 9px; padding-left: 12px; border-left: 1.5px solid var(--omp-border); }
-.tgroup > summary .codicon-warning { color: var(--omp-warn); }
+:is(.tgroup, .work) > summary .codicon-warning { color: var(--omp-warn); }
+/* a finished turn's steps, folded above its answer */
+.work > .wbody { margin-left: 9px; padding-left: 12px; border-left: 1.5px solid var(--omp-border); }
+.work > summary .codicon-chevron-right { transition: transform .12s ease; }
+.work[open] > summary .codicon-chevron-right { transform: rotate(90deg); }
 
 /* live output while a tool runs, and "Run in terminal" on command rows */
 .tool .out.live { max-height: 160px; }

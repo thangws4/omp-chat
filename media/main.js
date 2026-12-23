@@ -22,6 +22,7 @@
   let cur = null;      // assistant markdown being streamed
   let curThink = null; // thinking block being streamed
   let progress = null; // "Working…" row
+  let workAt = 0; // when the agent started on the current message, for "Working… 12s" and "Worked for 12s"
   let busy = false;
   const tools = new Map();
   const shells = new Map(); // "!command" blocks by id
@@ -105,11 +106,14 @@
     if (!turn) turn = newTurn('bot');
     return turn._body;
   }
-  function clearProgress() { progress?.remove(); progress = null; }
+  function clearProgress() { clearInterval(progress?._timer); progress?.remove(); progress = null; }
   function showProgress() {
     if (!busy || progress) return;
     progress = el('div', 'progress');
-    progress.append(spark(), el('span', '', 'Working…'));
+    const label = el('span'), tick = () => { const ms = Date.now() - workAt; label.textContent = ms < 1000 ? 'Working…' : `Working… ${secs(ms)}`; };
+    tick();
+    progress._timer = setInterval(tick, 1000);
+    progress.append(spark(), label);
     body().appendChild(progress);
     scroll();
   }
@@ -249,6 +253,7 @@
   }
 
   function setBusy(b) {
+    if (b && !busy) workAt = Date.now();
     busy = b;
     log.setAttribute('aria-busy', String(b)); // screen readers read the reply once, when it is complete
     syncSendStop();
@@ -388,7 +393,7 @@
   const subData = new Map();  // record key -> latest record (for the Agents bar)
   const toolRows = new Map(); // tool call id -> its row, kept so cards can sit under their task row
   const SUB_ICON = { running: ['loading', 'codicon-modifier-spin'], completed: ['check'], failed: ['error'], aborted: ['circle-slash'] };
-  const secs = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s` : `${Math.round((ms || 0) / 1000)}s`);
+  const secs = (ms) => { const s = Math.round((ms || 0) / 1000); return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`; };
 
   function renderSubagent(m) {
     subData.set(m.key, m);
@@ -400,7 +405,7 @@
       c._task = c.appendChild(el('div', 'stask'));
       c._now = c.appendChild(el('div', 'snow'));
       const row = toolRows.get(m.parent);
-      if (row && row.isConnected) { // under its task row, after any sibling cards
+      if (row && row.isConnected && !row.closest('.work')) { // under its task row, after any sibling cards
         let after = row;
         while (after.nextElementSibling?.classList.contains('subagent') && after.nextElementSibling.dataset.parent === c.dataset.parent) after = after.nextElementSibling;
         after.after(c);
@@ -535,6 +540,7 @@
 
   function changesBlock(files) {
     const box = el('div', 'changes');
+    box._files = files;
     const head = el('div', 'chead');
     const all = files.map((f) => diffCounts(f.diff));
     head.append(icon('git-compare'), el('span', '', `${files.length} file${files.length > 1 ? 's' : ''} changed`));
@@ -632,6 +638,33 @@
     s.append(icon(g.querySelector(':scope > .tool.err') ? 'warning' : 'checklist'), el('span', '', `Ran ${n} tools`));
   }
 
+  // When a turn is over, everything before its answer (tools, thoughts, remarks along the way, file changes) folds
+  // into one "Worked for 2m 5s · 14 tools · 3 files +82 −17" row. What still matters by itself stays out: open
+  // questions, errors and notices, subagent cards.
+  const WORK = `${FOLD}, .tgroup, .changes, .confirm.done, .md:not(.cmdout)`;
+  function foldWork(t) {
+    if (!t || t.classList.contains('user')) return;
+    const answer = [...t._body.children].filter((e) => e.matches('.md:not(.cmdout)')).pop();
+    if (!answer || answer._answer) return;
+    answer._answer = true; // the agent can go on in the same turn (a background job ends): this answer stays in view
+    const run = [];
+    for (let e = answer.previousElementSibling; e && !e._answer; e = e.previousElementSibling) if (e.matches(WORK)) run.unshift(e);
+    const w = el('details', 'work'), inside = el('div', 'wbody'), s = el('summary');
+    const n = run.reduce((sum, e) => sum + e.matches('.tool') + e.querySelectorAll('.tool').length, 0);
+    if (!n) return;
+    run[0].before(w);
+    inside.append(...run);
+    w.append(s, inside);
+    w.open = !stick; // you scrolled up to read: don't pull the text away
+    const files = [...inside.querySelectorAll('.changes')].flatMap((c) => c._files), all = files.map((f) => diffCounts(f.diff));
+    const changed = new Set(files.map((f) => f.rel)).size, ms = Date.now() - workAt;
+    s.append(icon('chevron-right'), el('span', '', [ms < 1000 ? 'Worked' : `Worked for ${secs(ms)}`, // a reopened chat has no times
+      `${n} tool${n > 1 ? 's' : ''}`, changed && `${changed} file${changed > 1 ? 's' : ''}`].filter(Boolean).join(' · ')));
+    counts(s, { plus: all.reduce((sum, c) => sum + c.plus, 0), minus: all.reduce((sum, c) => sum + c.minus, 0) });
+    if (inside.querySelector('.tool.err')) s.appendChild(icon('warning'));
+    if (stick) scroll();
+  }
+
   function showDialog(m) {
     clearProgress();
     const [head, ...rest] = m.title.split('\n');
@@ -667,7 +700,9 @@
     });
     card.appendChild(btns);
     dialogs.set(m.id, { card, head });
-    (box || btns.firstChild)?.focus();
+    // Not while you are typing: the next space or Enter would approve something you have not read.
+    const at = document.activeElement;
+    if (!(at?.matches('input, textarea') && at.value)) (box || btns.firstChild)?.focus();
   }
 
   // ---- queued messages: sent while the agent works; they wait above the input until omp takes them ----
@@ -1604,7 +1639,7 @@
     const r = el('div', 'uwin');
     const head = el('div', 'uwhead');
     head.append(el('span', 'uwlabel', label), el('span', 'spacer'), el('span', 'uwpct ' + level(limited ? 1 : w.percent / 100), limited ? 'limit reached' : w.percent + '%'));
-    r.append(head, bar(limited ? 1 : w.percent / 100), el('div', 'uwsub', resetsIn(w.resetsAt)));
+    r.append(head, bar(limited ? 1 : w.percent / 100), el('div', 'uwsub', w.resetsAt ? resetsIn(w.resetsAt) : ''));
     sec.appendChild(r);
   }
   const level = (frac) => (frac >= 0.9 ? 'full' : frac >= 0.75 ? 'warn' : 'ok');
@@ -1739,6 +1774,23 @@
   }
   function note(sec, text) { return sec.appendChild(el('div', 'unote', text)); }
 
+  // Plans signed in to through omp (ChatGPT, Claude…), one block per account; the current model's provider first.
+  let plans = null; // the last answer: shown at once when the sheet opens again, until the new one arrives
+  function showPlans() {
+    const box = sheet.querySelector('.uplans');
+    if (!box || !plans) return;
+    box.textContent = '';
+    if (plans.error) note(section(box, 'Signed-in plans'), 'Could not read the plan limits from omp: ' + plans.error);
+    const names = { anthropic: 'Claude', 'openai-codex': 'ChatGPT', commandcode: 'Command Code' };
+    const mine = (p) => p.provider === box.dataset.provider;
+    for (const p of [...plans.list].sort((a, b) => mine(b) - mine(a))) {
+      const sec = section(box, [names[p.provider] || p.provider, p.plan].filter(Boolean).join(' '));
+      if (p.account) note(sec, p.account);
+      for (const l of p.limits) l.value ? line(sec, l.label, l.value) : windowLine(sec, l.label, l);
+    }
+    if (plans.list.some(mine)) sheet.querySelector('.uneedkey')?.remove(); // signed in: no key to ask for
+  }
+
   function showUsage(m) {
     const panel = openSheet('Usage & limits', 'graph', () => vscode.postMessage({ type: 'usage' }));
     panel.classList.add('usage');
@@ -1777,6 +1829,7 @@
       } else if (a.noApi) {
         note(acc, 'This provider has no usage API; limits show up as errors when reached.');
       } else if (a.needKey) {
+        acc.classList.add('uneedkey');
         note(acc, 'Save your API key in OMP Chat to see the exact quota and balance.');
         const b = el('button', 'secondary', 'Set API key');
         b.onclick = () => vscode.postMessage({ type: 'setApiKey' });
@@ -1822,6 +1875,9 @@
       manage.onclick = () => vscode.postMessage({ type: 'setApiKey' });
       ks.appendChild(manage);
     }
+    const box = panel.appendChild(el('div', 'uplans'));
+    box.dataset.provider = (m.model || '').split('/')[0];
+    showPlans();
     panel.hidden = false;
   }
 
@@ -2422,6 +2478,7 @@
   }
 
   input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return; // Enter, Tab and the arrows belong to the input method while it composes a word
     if (pk && !ownFilter(pk) && pickerKeys(e)) return;
     if (recall(e)) return;
     if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); return cycleMode(); }
@@ -2472,6 +2529,8 @@
           t._body.appendChild(c);
         }
         turnFooter(turn);
+        foldWork(turn);
+        workAt = Date.now();
         turn = null; // the reply starts a new OMP turn
         for (const [k, s] of subData) if (s.status !== 'running') barDismissed.add(k); // finished ones leave the bar
         renderAgentsBar();
@@ -2554,6 +2613,7 @@
         b.appendChild(head);
         log.appendChild(b);
         shells.set(m.id, b);
+        foldWork(turn);
         turn = null; // the next reply starts a new OMP turn
         scroll();
         break;
@@ -2603,7 +2663,8 @@
         break;
       }
       case 'busy': setBusy(true); break;
-      case 'idle': endAssistant(); setBusy(false); turnFooter(turn); break;
+      case 'idle': endAssistant(); setBusy(false); turnFooter(turn); foldWork(turn); break;
+      case 'replayed': endAssistant(); foldWork(turn); break;
       case 'turnStats': showTurnStats(m); break;
       case 'focusInput': input.focus(); break;
       case 'error':
@@ -2630,7 +2691,7 @@
         welcome.hidden = false;
         scroll(true);
         endThink(); // stops its timer
-        turn = null; cur = null; progress = null;
+        turn = null; cur = null; clearProgress();
         tools.clear(); dialogs.clear(); toolRows.clear(); subCards.clear(); subData.clear(); barDismissed = new Set();
         renderAgentsBar();
         $('queue').textContent = ''; $('queue').hidden = true;
@@ -2648,6 +2709,7 @@
       case 'session': saveState({ session: { file: m.file, worktree: m.worktree || null } }); break; // a tab reopens it after a reload
       case 'meter': showMeter(m); break;
       case 'usage': showUsage(m); break;
+      case 'plans': plans = m; showPlans(); break;
       case 'commands': commands = m.list || []; break;
       case 'context':
         if (m.label !== contextLabel) useContext = true;

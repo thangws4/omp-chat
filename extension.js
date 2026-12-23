@@ -1257,6 +1257,7 @@ class ChatProvider {
             result: { content: m.content, details: m.details } });
         }
       }
+      this.post({ type: 'replayed' });
     } finally {
       this.replaying = false;
     }
@@ -1784,16 +1785,21 @@ class ChatProvider {
     return text ? [`--append-system-prompt=${text}`] : [];
   }
 
-  // Every skill omp can load here (`omp skill list --json`, run in the workspace), cached per session.
-  async listSkills(force) {
-    if (this.skillsCache && !force) return this.skillsCache;
+  // A one-off omp command that prints JSON, run in the workspace.
+  async ompJson(args) {
     const ompPath = vscode.workspace.getConfiguration('ompChat').get('ompPath') || 'omp';
     const command = (ompPath === 'omp' && this.ompFallback?.omp) || ompPath;
     const out = await new Promise((resolve, reject) => {
-      require('child_process').execFile(command, ['skill', 'list', '--json'], { cwd: this.cwd || process.cwd(), maxBuffer: 32e6, timeout: 60000 },
+      require('child_process').execFile(command, [...args, '--json'], { cwd: this.cwd || process.cwd(), maxBuffer: 32e6, timeout: 60000 },
         (err, stdout) => (err ? reject(err) : resolve(stdout)));
     });
-    this.skillsCache = plugins.groupSkills(JSON.parse(out).skills, this.cwd);
+    return JSON.parse(out);
+  }
+
+  // Every skill omp can load here, cached per session.
+  async listSkills(force) {
+    if (this.skillsCache && !force) return this.skillsCache;
+    this.skillsCache = plugins.groupSkills((await this.ompJson(['skill', 'list'])).skills, this.cwd);
     return this.skillsCache;
   }
 
@@ -2536,6 +2542,9 @@ class ChatProvider {
     this.post({ type: 'usage', model, stats, today: this.today(), account, keys: keyRows,
       keyGroup: p ? keys.groupLabel(p.env) : null });
     this.refreshMeter();
+    // Asks every signed-in provider, so it takes a moment: the sheet is already open and fills in.
+    this.ompJson(['usage']).then((j) => this.post({ type: 'plans', list: keys.planUsage(j) }),
+      (e) => this.post({ type: 'plans', list: [], error: e.message.split('\n')[0] }));
   }
 
   async useKey(env, id) {

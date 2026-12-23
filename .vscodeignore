@@ -4,5 +4,6 @@ icon.svg
 test/**
 .gitignore
 *.pdf
+*.tar.gz
 docs/**
 .superpowers/**

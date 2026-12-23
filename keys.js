@@ -159,6 +159,26 @@ function commandCodeAccount(c) {
   };
 }
 
+// `omp usage --json` (the plans you signed in to through omp) in the shape of the panel's plan windows.
+// One entry per account; a limit without a percentage (a credit balance) becomes a plain value.
+function planUsage(json) {
+  const NAMES = { [5 * 3600e3]: '5 hours', [7 * 24 * 3600e3]: 'Week' };
+  return (json?.reports || []).map((r) => ({
+    provider: r.provider,
+    plan: r.metadata?.subscriptionPlan || r.metadata?.planType || '',
+    account: r.metadata?.email || '',
+    limits: (r.limits || []).map((l) => {
+      const a = l.amount || {}, frac = a.usedFraction ?? a.used / a.limit, at = l.window?.resetsAt;
+      const label = (!l.scope?.tier && NAMES[l.window?.durationMs]) || l.label; // a per-model limit keeps its own name
+      if (Number.isFinite(frac)) {
+        return { label, status: l.status === 'exhausted' || frac >= 1 ? 'rate-limited' : 'ok',
+          percent: Math.min(100, Math.round(frac * 100)), resetsAt: at ? new Date(at).toISOString() : undefined };
+      }
+      return Number.isFinite(a.remaining) ? { label, value: `${+a.remaining.toFixed(2)} ${a.unit || ''}`.trim() } : null;
+    }).filter(Boolean),
+  })).filter((r) => r.limits.length);
+}
+
 // Account balance / limits straight from the provider, or from the key's own usage URL (a gateway's).
 // Returns null when there is no such API.
 async function fetchAccount(provider, key, sessionId, usageUrl, baseUrl) {
@@ -250,5 +270,5 @@ async function testKey(provider, key, baseUrl, usageUrl, sessionId) {
 
 module.exports = {
   PROVIDERS, ENVS, providerOf, groupLabel, mask,
-  loadKeys, activeKey, setActive, addKey, updateKeys, nextKey, envFor, baseUrlsFor, normalizeBaseUrl, isQuotaError, fetchAccount, testKey, flatten,
+  loadKeys, activeKey, setActive, addKey, updateKeys, nextKey, envFor, baseUrlsFor, normalizeBaseUrl, isQuotaError, planUsage, fetchAccount, testKey, flatten,
 };
