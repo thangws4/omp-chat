@@ -12,6 +12,7 @@ provider.cwd = dir;
 const prompts = [];
 let mcpList = 'github | stdio | enabled | npx [user]\nlocal-db | http | disabled | https://db.example.com/mcp [project]';
 provider.client = {
+  prompt: (m) => prompts.push(m),
   request: async (c) => {
     if (c.type !== 'prompt') return {};
     prompts.push(c.message);
@@ -102,5 +103,15 @@ provider.ask = async () => answer;
   assert.match(last('notice').text, /^\/goal only works in omp's terminal UI/);
   assert.strictEqual(prompts.length, before);
   assert(provider.allCommands().some((c) => c.name === 'resume' && !c.run));
+
+  // the user's own command wins over one of the same name; omp's builtin of that name does not
+  provider.onRecord({ type: 'available_commands_update', commands: [{ name: 'debug', source: 'file' }, { name: 'git', source: 'file', description: 'mine' }, { name: 'plan', source: 'builtin' }] });
+  await provider.send('/debug the parser');
+  await provider.send('/git');
+  assert.deepStrictEqual(prompts.slice(before), ['/debug the parser', '/git']);
+  assert.deepStrictEqual(provider.allCommands().filter((c) => c.name === 'git').map((c) => c.description), ['mine']);
+  await provider.send('/plan');
+  assert.strictEqual(provider.effectiveMode(), 'plan');
+  assert.strictEqual(prompts.length, before + 2);
 })().catch((e) => { console.error(e); process.exitCode = 1; })
   .finally(() => fs.rmSync(dir, { recursive: true, force: true }));

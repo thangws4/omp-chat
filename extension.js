@@ -1682,7 +1682,7 @@ class ChatProvider {
         this.onUiRequest(r);
         break;
       case 'available_commands_update':
-        this.commands = (r.commands || []).map((c) => ({ name: c.name, description: c.description || '', hint: c.input?.hint || '' }));
+        this.commands = (r.commands || []).map((c) => ({ name: c.name, description: c.description || '', hint: c.input?.hint || '', source: c.source || 'builtin' }));
         this.post({ type: 'commands', list: this.allCommands() });
         break;
       case 'command_output':
@@ -1876,9 +1876,12 @@ class ChatProvider {
   }
 
   allCommands() {
-    const names = new Set(BUILTIN_COMMANDS.map((c) => c.name));
-    return [...BUILTIN_COMMANDS.map(({ run, ...c }) => c), ...(this.commands || []).filter((c) => !names.has(c.name))];
+    const own = BUILTIN_COMMANDS.filter((c) => !this.userCommand(c.name)), names = new Set(own.map((c) => c.name));
+    return [...own.map(({ run, ...c }) => c), ...this.commands.filter((c) => !names.has(c.name))];
   }
+
+  // A command file, skill or extension of the user's named like one of ours: theirs wins.
+  userCommand(name) { return this.commands.some((c) => c.name === name && c.source !== 'builtin'); }
 
   // omp keeps only one --append-system-prompt, so step announcements, global user memory and delegation guide share it.
   systemPromptArgs(cfg) {
@@ -3148,9 +3151,9 @@ class ChatProvider {
     if (/^#(?:user|global):\s*\S/i.test(text) && !text.includes('\n')) return this.remember(text.replace(/^#(?:user|global):\s*/i, ''), 'user');
     if (/^#(?!#)\s*\S/.test(text) && !text.includes('\n')) return this.remember(text.replace(/^#\s*/, ''), 'project'); // one line only
     const slash = /^\/([\w:-]+)(?:\s+([\s\S]*))?$/.exec(text);
-    const own = slash && BUILTIN_COMMANDS.find((c) => c.name === slash[1].toLowerCase() && (c.hint || !slash[2]));
+    const own = slash && !this.userCommand(slash[1]) && BUILTIN_COMMANDS.find((c) => c.name === slash[1].toLowerCase() && (c.hint || !slash[2]));
     if (own) return own.run(this, slash[2] || '');
-    if (slash && TERMINAL_ONLY_COMMANDS.has(slash[1].toLowerCase())) {
+    if (slash && TERMINAL_ONLY_COMMANDS.has(slash[1].toLowerCase()) && !this.commands.some((c) => c.name === slash[1])) {
       return this.post({ type: 'notice', text: `/${slash[1]} only works in omp's terminal UI: run omp in a terminal for it.` });
     }
     const isCommand = text.startsWith('/'); // slash commands must reach omp verbatim
